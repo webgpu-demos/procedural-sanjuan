@@ -322,7 +322,7 @@ export class Driver {
     // the street), a vehicle, or null
     const meets = (x, z, h = this.heading) => {
       const hs = Math.sin(h), hc = Math.cos(h);
-      if (probes.some(([a, b]) => { const px = x + hc * a + hs * b, pz = z - hs * a + hc * b; return this.walls.blocked(px, pz) || water(px, pz) || parapet(px, pz) || cutting(px, pz); })) return 'wall';
+      if (probes.some(([a, b]) => { const px = x + hc * a + hs * b, pz = z - hs * a + hc * b; return this.walls.blocked(px, pz) || water(px, pz) || parapet(px, pz) || cutting(px, pz) || (this.median && !this.onDeck && this.median(this.x, this.z, px, pz)); })) return 'wall';
       const hit = from && this.collider.blocked(from, vehicleCapsule(x, z, h, this.spec.L, W).slice(0, 4), W / 2, this.y);
       return !hit ? null : !hit.vehicle ? 'wall' : this.ghost ? null : hit.vehicle;
     };

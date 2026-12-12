@@ -123,6 +123,8 @@ export class Streamer {
   // the first tile, and before anything stands on the ground
   pads(pads) { const keep = settlePads(this.grid, pads); for (const w of this.workers) w.postMessage({ type: 'pads', pads: keep }); return keep; }
 
+  // items: the lines the tiles left out; medians: the expressway's median barrier (roadway.js extraLines, medianBarriers); before the first tile
+  lines(items, medians) { for (const w of this.workers) w.postMessage({ type: 'lines', items, medians, tileSize: this.manifest.tileSize }); }
   // strips: the expressway's cuttings (src/shared/cuttings.js findCuttings): their floor is the ground inside them, here
   // and in the tiles; after the pads, before the first tile
   cuttings(strips) {

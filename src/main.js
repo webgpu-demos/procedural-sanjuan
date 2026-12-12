@@ -20,7 +20,7 @@ import { PROP } from './shared/tileformat.js';
 import { Traffic, MAX_CARS } from './world/traffic.js';
 import { correctProfiles } from './shared/profile.js';
 import { findCuttings } from './shared/cuttings.js';
-import { laneDepth, mergeApproaches, accelLanes, accelQuads, accelLookup, accelCarriage, highwayLookup } from './shared/roadway.js';
+import { laneDepth, mergeApproaches, accelLanes, accelQuads, accelLookup, accelCarriage, highwayLookup, medianBarriers, barrierLookup, extraLines } from './shared/roadway.js';
 import { Collider, vehicleCapsule } from './world/collide.js';
 import { SimTraffic } from './world/simtraffic.js';
 import { Driver, placeOnRoad, Overhead } from './world/drive.js';
@@ -266,6 +266,9 @@ streamer.pads(deckPads(roads, (x, z) => streamer.ground(x, z))); // (and the gro
 // (the expressway in its cuttings: a floor at the road's level between walls, where the 10 m ground has a bowl: src/shared/cuttings.js)
 { const t0 = performance.now(); const strips = params.has('nocut') ? [] : findCuttings(roads, (x, z) => streamer.ground(x, z), structureEdges(roads.edges, (x, z) => streamer.ground(x, z)), manifest.decks ?? [], !params.has('nobench')); streamer.cuttings(strips); if (params.has('perf')) console.warn('cuttings', strips.length, 'strips', strips.reduce((s, st) => s + st.pts.length / 9, 0) * 4 / 1000, 'km', Math.round(performance.now() - t0), 'ms'); }
 // the decks as the flyovers draw them, for what drives on them (world/roadlevel.js)
+// (the expressway's median barrier, and its and its ramps' lines where the tiles painted none: src/shared/roadway.js)
+const builtEdges = structureEdges(roads.edges, (x, z) => streamer.ground(x, z)), medians = params.has('nomedian') ? new Float32Array(0) : medianBarriers(roads, builtEdges);
+streamer.lines(params.has('nolines') ? [] : extraLines(roads, builtEdges), medians);
 const drawnDecks = new DrawnDecks(roads, (x, z) => streamer.ground(x, z));
 streamer.merges(mergeApproaches(roads)); // (no turn arrows on the expressway where it merges or forks)
 { // (no median's paving across a road it meets: src/shared/carriage.js; nor a sidewalk under an acceleration lane)
@@ -804,6 +807,7 @@ function loadPeople() {
 }
 const wet = (x, z) => streamer.wet(x, z); // (the water's edge, and the city's: no driving out to sea)
 const driver = new Driver({ scene, surface: streamer.surface, sim: () => sim, tiles, lift, decks: drawnDecks, wet });
+driver.median = barrierLookup(medians); // (and the expressway's median barrier: src/shared/roadway.js)
 driver.cut = streamer.cut; // (the cuttings' walls stop it: src/shared/cuttings.js)
 const players = { car: driver, walk: new Walker({ scene, surface: streamer.surface, sim: () => sim, tiles, lift, decks: drawnDecks, wet, seats: (x, z) => people?.seatNear(x, z) ?? null }), bike: new Cyclist({ scene, surface: streamer.surface, sim: () => sim, tiles, lift, decks: drawnDecks, wet }), fly: new Flyer({ scene, surface: streamer.surface, tiles }) };
 let mode = 'explore', cameraIndex = 0;

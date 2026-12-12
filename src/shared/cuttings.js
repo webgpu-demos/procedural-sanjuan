@@ -49,7 +49,7 @@ const PER = 9;
 // Returns the strips, each { pts: PER numbers per cross-section, lines: the road's paint as [offset to the right,
 // dashed, yellow] (roadway.js paintOf; none for a ramp, as in the tiles) }.
 export function findCuttings(roads, ground, built, decks = [], benches = true) {
-  const lanesOf = roadLanes(roads.edges), runs = [], ends = new Map();
+  const lanesOf = roadLanes(roads.edges), runs = [], ends = new Map(), work = [];
   // The streets alongside, a level up: what makes a cutting a walled one. Out in the hills the expressway runs through
   // graded cuts, the hillside coming down to its shoulder, and an upright concrete wall 10 m high there is no better
   // than the bowl: there the road lies flat and a bank rises from its shoulder to the ground as it is, BANK metres out
@@ -127,10 +127,29 @@ export function findCuttings(roads, ground, built, decks = [], benches = true) {
     }
     for (let i = 2; i + 2 <= m; i++) if (!S[i].no && !S[i - 2].no && !S[i + 2].no && Math.abs(S[i].mid - (S[i - 2].mid + S[i + 2].mid) / 2) >= LUMP) S[i].deep = true;
     // the deep sections, the gaps of a few between them, and EASE on either side
-    const on = S.map((c) => c.deep), reach = Math.round(EASE / STEP);
-    for (let i = 0, last = -Infinity; i <= m; i++) if (S[i].deep) { if (i - last <= 6) for (let k = last + 1; k < i; k++) on[k] = true; last = i; }
+    // (the expressway's cuttings first, as they were, each walled or graded; then, of what is left of it and of every
+    // street, the stretches out of level: graded)
+    work.push({ e, fast, half, S, m });
+  }
+  // a walled cutting's cross-sections: no bench is cut into one or into the ground beside its walls (the ramps and
+  // the streets along the Baldorioty's trench lie on the slopes of the bowl the 10 m ground has there)
+  const walledAt = new Map(), wk = (x, z) => Math.floor(x / 32) * 65536 + Math.floor(z / 32);
+  const nearWalled = (x, z, half) => {
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+      const l = walledAt.get(wk(x + i * 32, z + j * 32));
+      if (l) for (let k = 0; k < l.length; k += 3) if ((l[k] - x) ** 2 + (l[k + 1] - z) ** 2 <= (l[k + 2] + half + 14) ** 2) return true;
+    }
+    return false;
+  };
+  for (const pass of [0, 1]) for (const { e, fast, half, S, m } of work) {
+    if (!pass && !fast) continue;
+    if (pass) for (const c of S) if (!c.taken && c.deep && nearWalled(c.x, c.z, half)) c.deep = false;
+    {
+    const flag = (c) => (pass ? c.deep && !c.taken : c.cut);
+    const on = S.map(flag), reach = Math.round(EASE / STEP);
+    for (let i = 0, last = -Infinity; i <= m; i++) if (flag(S[i])) { if (i - last <= 6) for (let k = last + 1; k < i; k++) on[k] = true; last = i; }
     const wide = on.map((v, i) => { for (let k = Math.max(0, i - reach); k <= Math.min(m, i + reach); k++) if (on[k]) return true; return false; });
-    for (let i = 0; i <= m; i++) if (S[i].no) wide[i] = false;
+    for (let i = 0; i <= m; i++) if (S[i].no || S[i].taken) wide[i] = false;
     for (let i = 0; i <= m; i++) {
       if (!wide[i]) continue;
       let j = i;
@@ -138,7 +157,7 @@ export function findCuttings(roads, ground, built, decks = [], benches = true) {
       let deep = 0, walled = 0, most = 0;
       for (let k = i; k <= j; k++) { if (S[k].cut) { deep++; if (S[k].walled) walled++; } most = Math.max(most, S[k].up); }
       if (S[j].s - S[i].s >= MIN_RUN) {
-        const lanes = Math.max(1, lanesOf(e) || e.lanes || 1), graded = !(deep > 0 && walled >= deep * 0.5 && most <= HIGHEST);
+        const lanes = Math.max(1, lanesOf(e) || e.lanes || 1), graded = pass === 1 || !(walled >= deep * 0.5 && most <= HIGHEST);
         const lines = !fast || e.highway.endsWith('_link') ? [] : paintOf(e, lanes).map((l) => [l.o, l.dashed ? 1 : 0, l.yellow ? 1 : 0]);
         const run = { e, half, lines, graded, S: S.slice(i, j + 1), open: [i === 0, j === m] };
         if (graded) {
@@ -163,10 +182,12 @@ export function findCuttings(roads, ground, built, decks = [], benches = true) {
           for (const c of run.S) for (let u = -1; u <= 1; u++) for (let v = -1; v <= 1; v++) for (const g of paved.get(pk(c.x + u * 64, c.z + v * 64)) ?? []) if (!seen.has(g)) { seen.add(g); run.near.push(g[0], g[1], g[2], g[3], g[4]); }
         }
         runs.push(run);
+        if (!pass) for (let k = i; k <= j; k++) { S[k].taken = true; if (!graded) { const key = wk(S[k].x, S[k].z); let l = walledAt.get(key); if (!l) walledAt.set(key, (l = [])); l.push(S[k].x, S[k].z, half); } }
         if (i === 0) ends.set(e.a, (ends.get(e.a) ?? 0) + 1);
         if (j === m) ends.set(e.b, (ends.get(e.b) ?? 0) + 1);
       }
       i = j;
+    }
     }
   }
   // (a stretch that runs on into another at a junction of the graph does not ease there)

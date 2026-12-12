@@ -545,3 +545,134 @@ export function accelTile(tile, quads, tileSize, on = null) {
   }
   return { ...tile, areas, walls, props, wires, signs };
 }
+
+// ---------------------------------------------------------------- the expressway's median barrier, and the lines the tiles left out
+// Where the two carriageways of an expressway are paved side by side, nothing stood between them but their two
+// yellow edge lines: eight lanes of PR-26 as one sheet of asphalt. There a concrete barrier runs down the middle, as
+// on the road itself. roads: roads.json, its levels final; built: structureEdges() (decks have their own parapets).
+// Returns Float32Array [x0, z0, x1, z1, ...], pieces of 6 m or so, each midway between the two pavings.
+export const MEDIAN_GAP = 2.2;
+export function medianBarriers(roads, built = new Map()) {
+  const E = roads.edges, lanesOf = roadLanes(E), C = 48, cells = new Map(), half = new Map();
+  const fast = (e) => e.highway === 'motorway' && e.oneway && !e.tunnel;
+  E.forEach((e, ei) => {
+    if (!fast(e)) return;
+    half.set(ei, pavedHalf(e, lanesOf(e)).half);
+    const p = e.pts, whole = built.get(e)?.[1] === Infinity && built.get(e)[0] === 0;
+    for (let k = 3; k < p.length; k += 3) {
+      const seg = [p[k - 3], p[k - 1], p[k], p[k + 2], ei, p[k - 2], p[k + 1], whole];
+      for (let i = Math.floor(Math.min(seg[0], seg[2]) / C); i <= Math.floor(Math.max(seg[0], seg[2]) / C); i++)
+        for (let j = Math.floor(Math.min(seg[1], seg[3]) / C); j <= Math.floor(Math.max(seg[1], seg[3]) / C); j++) { const key = i * 65536 + j; let l = cells.get(key); if (!l) cells.set(key, (l = [])); l.push(seg); }
+    }
+  });
+  const out = [];
+  E.forEach((e, ei) => {
+    if (!fast(e)) return;
+    const p = e.pts, h = half.get(ei), [from, to] = built.get(e) ?? [1, 0];
+    let s = 0, prev = null;
+    for (let k = 3; k < p.length; k += 3) {
+      const dx = p[k] - p[k - 3], dz = p[k + 2] - p[k - 1], len = Math.hypot(dx, dz);
+      if (len < 0.01) continue;
+      const tx = dx / len, tz = dz / len, lx = tz, lz = -tx, n = Math.max(1, Math.ceil(len / 6));
+      for (let q = k === 3 ? 0 : 1; q <= n; q++) {
+        const t = q / n, x = p[k - 3] + dx * t, z = p[k - 1] + dz * t, y = p[k - 2] + (p[k + 1] - p[k - 2]) * t, at = s + len * t;
+        let best = null;
+        if (!(at >= from - 0.01 && at <= to + 0.01)) {
+          const cx = x + lx * (h + 4), cz = z + lz * (h + 4), ci = Math.floor(cx / C), cj = Math.floor(cz / C);
+          for (let i = ci - 1; i <= ci + 1; i++) for (let j = cj - 1; j <= cj + 1; j++) for (const g of cells.get(i * 65536 + j) ?? []) {
+            if (g[4] === ei || g[7]) continue;
+            const gx = g[2] - g[0], gz = g[3] - g[1], gl = Math.hypot(gx, gz) || 1;
+            if ((gx * tx + gz * tz) / gl > -0.7) continue; // (the other way)
+            const u = Math.max(0, Math.min(1, ((x - g[0]) * gx + (z - g[1]) * gz) / (gl * gl))), px = g[0] + gx * u - x, pz = g[1] + gz * u - z, d = Math.hypot(px, pz);
+            if (px * lx + pz * lz < d * 0.8 || Math.abs(g[5] + (g[6] - g[5]) * u - y) > 1.5) continue; // (on the left, at this level)
+            const gap = d - h - half.get(g[4]);
+            if (gap <= MEDIAN_GAP && gap > -3 && (!best || d < best.d)) best = { d, j: g[4], o: (d + h - half.get(g[4])) / 2 };
+          }
+        }
+        const here = best && ei < best.j ? [x + lx * best.o, z + lz * best.o] : null;
+        if (here && prev) out.push(prev[0], prev[1], here[0], here[1]);
+        prev = here;
+      }
+      s += len;
+    }
+  });
+  return Float32Array.from(out);
+}
+// (x0, z0, x1, z1) => whether the way from one point to the other crosses a barrier (the car driven: src/world/drive.js)
+export function barrierLookup(segs, cell = 32) {
+  const cells = new Map();
+  for (let k = 0; k < segs.length; k += 4)
+    for (let i = Math.floor(Math.min(segs[k], segs[k + 2]) / cell); i <= Math.floor(Math.max(segs[k], segs[k + 2]) / cell); i++)
+      for (let j = Math.floor(Math.min(segs[k + 1], segs[k + 3]) / cell); j <= Math.floor(Math.max(segs[k + 1], segs[k + 3]) / cell); j++) { const key = i * 65536 + j; let l = cells.get(key); if (!l) cells.set(key, (l = [])); l.push(k); }
+  const side = (ax, az, bx, bz, x, z) => (bx - ax) * (z - az) - (bz - az) * (x - ax);
+  return (x0, z0, x1, z1) => {
+    for (const key of new Set([Math.floor(x0 / cell) * 65536 + Math.floor(z0 / cell), Math.floor(x1 / cell) * 65536 + Math.floor(z1 / cell)]))
+      for (const k of cells.get(key) ?? []) {
+        const ax = segs[k], az = segs[k + 1], bx = segs[k + 2], bz = segs[k + 3];
+        if (side(ax, az, bx, bz, x0, z0) * side(ax, az, bx, bz, x1, z1) < 0 && side(x0, z0, x1, z1, ax, az) * side(x0, z0, x1, z1, bx, bz) < 0) return true;
+      }
+    return false;
+  };
+}
+
+// The lines of the expressway and its ramps where the tiles painted none. The tiles paint a road from its carriageway
+// as measured, kerb to kerb (tools/pipeline/markings.mjs): a ramp got no line at all, and the expressway none where
+// its carriageways and ramps are one sheet of paving. A ramp has its two edge lines, yellow on the left; the
+// expressway what roadway.js paintOf gives it. Not on a structure (the decks paint their own).
+// Returns [{ pts: Float32Array [x, z, ...] every 6 m or so, lines: [[offset to the right, dashed, yellow], ...] }].
+export function extraLines(roads, built = new Map()) {
+  const lanesOf = roadLanes(roads.edges), out = [];
+  for (const e of roads.edges) {
+    if (!e.highway.startsWith('motorway') || e.tunnel || !e.oneway) continue;
+    const lanes = Math.max(1, lanesOf(e) || e.lanes || 1), w = pavedHalf(e, lanes), link = e.highway.endsWith('_link');
+    const lines = link ? [[-(w.carriage / 2 + 0.3), 0, 1], [w.carriage / 2 + 0.3, 0, 0]] : paintOf(e, lanes).map((l) => [l.o, l.dashed ? 1 : 0, l.yellow ? 1 : 0]);
+    const p = e.pts, [from, to] = built.get(e) ?? [1, 0];
+    let s = 0, piece = [];
+    const end = () => { if (piece.length >= 4) out.push({ pts: Float32Array.from(piece), lines }); piece = []; };
+    for (let k = 3; k < p.length; k += 3) {
+      const dx = p[k] - p[k - 3], dz = p[k + 2] - p[k - 1], len = Math.hypot(dx, dz);
+      if (len < 0.01) continue;
+      const n = Math.max(1, Math.ceil(len / 6));
+      for (let q = k === 3 ? 0 : 1; q <= n; q++) {
+        const t = q / n, at = s + len * t;
+        if (at >= from - 0.01 && at <= to + 0.01) end(); else piece.push(p[k - 3] + dx * t, p[k - 1] + dz * t);
+      }
+      s += len;
+    }
+    end();
+  }
+  return out;
+}
+// items: extraLines(). Returns (tx, tz, has) => { white, yellow }: rings [x, z, ...] of the lines' pieces in that tile
+// where it has no paint of its own (has(x, z): paint within a few metres), dashes 5 m on, 5 m off as the tiles', or null.
+export function linesByTile(items, tileSize = 256) {
+  const byTile = new Map();
+  items.forEach((it, ii) => {
+    const p = it.pts, seen = new Set();
+    for (let k = 0; k < p.length; k += 2) { const key = `${Math.floor(p[k] / tileSize)},${Math.floor(p[k + 1] / tileSize)}`; if (!seen.has(key)) { seen.add(key); let l = byTile.get(key); if (!l) byTile.set(key, (l = [])); l.push(ii); } }
+  });
+  return (tx, tz, has) => {
+    const list = byTile.get(`${tx},${tz}`);
+    if (!list) return null;
+    const white = [], yellow = [], W = 0.075;
+    for (const ii of list) {
+      const { pts: p, lines } = items[ii], n = p.length / 2, N = [];
+      for (let i = 0; i < n; i++) { const a = Math.max(0, i - 1) * 2, b = Math.min(n - 1, i + 1) * 2, l = Math.hypot(p[b] - p[a], p[b + 1] - p[a + 1]) || 1; N.push(-(p[b + 1] - p[a + 1]) / l, (p[b] - p[a]) / l); } // (to the right)
+      let along = 0;
+      for (let i = 0; i + 1 < n; i++) {
+        const a = i * 2, b = a + 2, len = Math.hypot(p[b] - p[a], p[b + 1] - p[a + 1]), from = along;
+        along += len;
+        const mx = (p[a] + p[b]) / 2, mz = (p[a + 1] + p[b + 1]) / 2;
+        if (Math.floor(mx / tileSize) !== tx || Math.floor(mz / tileSize) !== tz || has(mx, mz)) continue;
+        const at = (t, o) => [p[a] + (p[b] - p[a]) * t + (N[a] + (N[b] - N[a]) * t) * o, p[a + 1] + (p[b + 1] - p[a + 1]) * t + (N[a + 1] + (N[b + 1] - N[a + 1]) * t) * o];
+        for (const [o, dashed, yel] of lines) {
+          const spans = [];
+          if (!dashed) spans.push([0, 1]);
+          else for (let k = Math.floor(from / 10); k * 10 < along; k++) { const t0 = Math.max(0, (k * 10 - from) / len), t1 = Math.min(1, (k * 10 + 5 - from) / len); if (t1 - t0 > 1e-3) spans.push([t0, t1]); }
+          for (const [t0, t1] of spans) (yel ? yellow : white).push([...at(t0, o - W), ...at(t1, o - W), ...at(t1, o + W), ...at(t0, o + W)]);
+        }
+      }
+    }
+    return { white, yellow };
+  };
+}

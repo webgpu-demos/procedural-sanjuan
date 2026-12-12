@@ -48,7 +48,7 @@ export const AREA = { ROAD: 0, CARRIAGEWAY: 1, SIDEWALK: 2, ISLAND: 3, OTHER: 4,
 // PITCH areas carry the sport in `code`.
 export const SPORT = { OTHER: 0, TENNIS: 1, TURF: 2, DIRT: 3 };
 // Barriers travel in the wall list with a negative type instead of a deck index.
-export const BARRIER = { FENCE: 2, WALL: 3, RETAINING: 4, HEDGE: 5, GUARD_RAIL: 6, CITY_WALL: 7 };
+export const BARRIER = { FENCE: 2, WALL: 3, RETAINING: 4, HEDGE: 5, GUARD_RAIL: 6, CITY_WALL: 7, JERSEY: 8 };
 
 // Point objects placed by the compiler; the client instances a model per kind.
 export const PROP = {

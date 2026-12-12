@@ -216,9 +216,26 @@ export function roadMesh(areas, grid, surface, walls = [], drape = createDraper(
     const [d1, c1] = face(w / 2, w / 2, 1), [d2, c2] = face(-w / 2, -w / 2, -1);
     if (w) for (const p of [d2, c2, c1, d2, c1, d1]) { pos.push(...p); nor.push(0, 1, 0); col.push(...color); lay.push(layer); }
   };
+  // The expressway's median barrier (src/shared/roadway.js medianBarriers): concrete, its foot wide and its top
+  // narrow, standing on the road as drawn (in a cutting, on its floor).
+  const JERSEY = [[0.3, -0.1], [0.3, 0.08], [0.17, 0.33], [0.1, 0.81]], JERSEY_COLOR = lin([0.66, 0.65, 0.62]);
+  const jersey = (x0, z0, x1, z1) => {
+    const len = Math.hypot(x1 - x0, z1 - z0) || 1, nx = -(z1 - z0) / len, nz = (x1 - x0) / len, ya = drape.height(x0, z0), yb = drape.height(x1, z1);
+    const put = (p, n) => { pos.push(...p); nor.push(...n); col.push(...JERSEY_COLOR); lay.push(GROUND.CONCRETE); };
+    for (const sign of [1, -1]) {
+      for (let k = 0; k + 1 < JERSEY.length; k++) {
+        const [w0, h0] = JERSEY[k], [w1, h1] = JERSEY[k + 1], sl = Math.hypot(w0 - w1, h1 - h0) || 1, n = [nx * sign * (h1 - h0) / sl, (w0 - w1) / sl, nz * sign * (h1 - h0) / sl];
+        const a = [x0 + nx * sign * w0, ya + h0, z0 + nz * sign * w0], b = [x1 + nx * sign * w0, yb + h0, z1 + nz * sign * w0], c = [x1 + nx * sign * w1, yb + h1, z1 + nz * sign * w1], d = [x0 + nx * sign * w1, ya + h1, z0 + nz * sign * w1];
+        for (const p of sign > 0 ? [a, b, c, a, c, d] : [b, a, d, b, d, c]) put(p, n);
+      }
+    }
+    const [wt, ht] = JERSEY.at(-1), a = [x0 - nx * wt, ya + ht, z0 - nz * wt], b = [x1 - nx * wt, yb + ht, z1 - nz * wt], c = [x1 + nx * wt, yb + ht, z1 + nz * wt], d = [x0 + nx * wt, ya + ht, z0 + nz * wt];
+    for (const p of [a, b, c, a, c, d]) put(p, [0, 1, 0]);
+  };
   for (let i = 0; i < walls.length; i += 5) {
     deck = walls[i + 4];
-    if (deck < 0) barrier(walls[i], walls[i + 1], walls[i + 2], walls[i + 3], -deck);
+    if (deck === -BARRIER.JERSEY) jersey(walls[i], walls[i + 1], walls[i + 2], walls[i + 3]);
+    else if (deck < 0) barrier(walls[i], walls[i + 1], walls[i + 2], walls[i + 3], -deck);
     else parapet(walls[i], walls[i + 1], walls[i + 2], walls[i + 3]);
   }
   // (the road's plain outline is drawn only in a tile without carriageways: elsewhere the carriageways, sidewalks and
@@ -836,19 +853,20 @@ function cuttingMesh(cu, field, grid, tx, tz, tileSize) {
 // channels: prepareChannels() (src/world/channels.js), or null; carriage: carriageLookup() (src/shared/carriage.js), the
 // carriageways no paving stands on, or null
 // cuttings: cutField() (src/shared/cuttings.js), or null: the expressway's cuttings, their floor and walls
-export function buildTile(tile, grid, tileSize, surface = (x, z) => sampleGrid(grid, x, z), channels = null, carriage = null, cuttings = null) {
+// lines: linesByTile() (src/shared/roadway.js), or null: the expressway's and its ramps' lines where the tile has none
+export function buildTile(tile, grid, tileSize, surface = (x, z) => sampleGrid(grid, x, z), channels = null, carriage = null, cuttings = null, lines = null) {
   // (the default surface ignores decks: fine for tests, the worker passes makeSurface())
   const cu = cuttings?.forTile(tile.tx, tile.tz) ?? null, cuts = cu && { ...cu, fine: cuttings.fine, corner: cuttings.corner, inside: cuttings.inside };
   const drape = createDraper(grid, surface, tileSize, cuts), ground = createDraper(grid, (x, z) => sampleGrid(grid, x, z), tileSize);
   tile = { ...tile, ...clearRoadway(tile) }; // (nothing standing out in the lanes: src/shared/roadway.js)
-  if (cu) { // (the lane lines of a cutting the tiles left bare: src/shared/cuttings.js)
+  if (cu || lines) { // (the lines the tiles left out, src/shared/roadway.js extraLines; a walled cutting's stray paint)
     const C = 4, have = new Set(), key = (i, j) => i * 65536 + j;
     for (const a of tile.areas) if (isPaint(a)) for (const rings of a.polygons) { const r = rings[0]; for (let k = 0; k < r.length; k += 2) have.add(key(Math.floor(r[k] / C), Math.floor(r[k + 1] / C))); }
     const has = (x, z) => { const i = Math.floor(x / C), j = Math.floor(z / C); for (let u = -1; u <= 1; u++) for (let v = -1; v <= 1; v++) if (have.has(key(i + u, j + v))) return true; return false; };
     // (and without the tiles' edge line of a sheet of paving, left on the slope over the wall)
-    const strayed = (a) => isPaint(a) && a.polygons.some((rings) => { const r = rings[0]; let x = 0, z = 0; for (let k = 0; k < r.length; k += 2) { x += r[k]; z += r[k + 1]; } return cuttings.stray(x / (r.length / 2), z / (r.length / 2)); });
+    const strayed = (a) => cu && isPaint(a) && a.polygons.some((rings) => { const r = rings[0]; let x = 0, z = 0; for (let k = 0; k < r.length; k += 2) { x += r[k]; z += r[k + 1]; } return cuttings.stray(x / (r.length / 2), z / (r.length / 2)); });
     if (tile.areas.some(strayed)) tile = { ...tile, areas: tile.areas.map((a) => (strayed(a) ? { ...a, polygons: a.polygons.filter((rings) => { const r = rings[0]; let x = 0, z = 0; for (let k = 0; k < r.length; k += 2) { x += r[k]; z += r[k + 1]; } return !cuttings.stray(x / (r.length / 2), z / (r.length / 2)); }) } : a)) };
-    const { white, yellow } = cu.paint(has), more = [];
+    const { white, yellow } = lines?.(tile.tx, tile.tz, has) ?? (lines ? { white: [], yellow: [] } : cu.paint(has)), more = [];
     if (white.length) more.push({ kind: AREA.MARK_WHITE, code: 0, polygons: white.map((r) => [r]) });
     if (yellow.length) more.push({ kind: AREA.MARK_YELLOW, code: 0, polygons: yellow.map((r) => [r]) });
     if (more.length) tile = { ...tile, areas: [...tile.areas, ...more] };
