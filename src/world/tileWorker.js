@@ -1,13 +1,14 @@
 // Fetches, decodes and meshes tiles off the main thread.
-import { decodeTile } from '../shared/tileformat.js';
+import { decodeTile, BARRIER } from '../shared/tileformat.js';
 import { buildTile, blockMesh } from './meshing.js';
 import { makeSurface } from '../shared/decks.js';
 import { padField } from '../shared/terrain.js';
-import { mergeArrows, accelTile, accelLookup } from '../shared/roadway.js';
+import { mergeArrows, accelTile, accelLookup, linesByTile } from '../shared/roadway.js';
 import { prepareChannels } from './channels.js';
 import { carriageLookup } from '../shared/carriage.js';
-import { cutField } from '../shared/cuttings.js';
+import { cutFields } from '../shared/cuttings.js';
 
+let lines = null, medians = null, medianTiles = null; // (the lines the tiles left out and the median barrier: src/shared/roadway.js)
 let cuttings = null; // (the expressway's cuttings: src/shared/cuttings.js)
 let grid = null, surface = null, merging = null, channels = null; // merging: the turn arrows painted where nothing turns (roadway.js)
 let accel = null; // the acceleration lanes' quads (roadway.js accelLanes): paved in the tiles they cross
@@ -141,7 +142,8 @@ self.onmessage = async ({ data: m }) => {
   if (m.type === 'merges') { merging = mergeArrows(new Float32Array(m.segs)); return; }
   if (m.type === 'carriage') { carriage = carriageLookup(new Float32Array(m.segs)); return; }
   if (m.type === 'pads') { grid.pads = padField(m.pads); return; }
-  if (m.type === 'cuttings') { cuttings = m.strips.length ? cutField(m.strips, grid, m.tileSize) : null; grid.cuts = cuttings?.level ?? null; return; }
+  if (m.type === 'cuttings') { cuttings = m.strips.length ? cutFields(m.strips, grid, m.tileSize) : null; grid.cuts = cuttings?.level ?? null; return; }
+  if (m.type === 'lines') { lines = linesByTile(m.items, m.tileSize); medians = m.medians; medianTiles = new Map(); for (let k = 0; k < medians.length; k += 4) { const key = `${Math.floor((medians[k] + medians[k + 2]) / 2 / m.tileSize)},${Math.floor((medians[k + 1] + medians[k + 3]) / 2 / m.tileSize)}`; let l = medianTiles.get(key); if (!l) medianTiles.set(key, (l = [])); l.push(k); } return; }
   if (m.type === 'accel') { const pave = new Float32Array(m.pave); accel = { pave, line: new Float32Array(m.line), on: accelLookup(pave) }; return; }
   if (m.type === 'tile' || m.type === 'blocks') {
     try {
@@ -151,7 +153,9 @@ self.onmessage = async ({ data: m }) => {
       const tile = decodeTile(await res.arrayBuffer());
       if (merging) tile.props = tile.props.filter((p) => !merging(p));
       const paved = accel ? accelTile(tile, accel, m.tileSize, accel.on) : tile;
-      const mesh = buildTile(paved, grid, m.tileSize, surface, channels, carriage, cuttings);
+      const mk = medianTiles?.get(`${tile.tx},${tile.tz}`); // (the expressway's median barrier: roadway.js medianBarriers)
+      const walled = mk ? { ...paved, walls: [...paved.walls, ...mk.flatMap((k) => [medians[k], medians[k + 1], medians[k + 2], medians[k + 3], -BARRIER.JERSEY])] } : paved;
+      const mesh = buildTile(walled, grid, m.tileSize, surface, channels, carriage, cuttings, lines);
       if (m.meshUrl) mesh.models = await models(m.meshUrl);
       for (const k of ['roads', 'paint', 'decals']) mesh[k] = weld(mesh[k]);
       if (mesh.buildings.details) mesh.buildings.details = weld(mesh.buildings.details);

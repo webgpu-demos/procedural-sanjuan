@@ -35,6 +35,9 @@ const CELL = 32;
 export const FINE = 4;
 const BANK = 1.0, BANK_MIN = 2, BANK_MAX = 10; // a graded cut's bank: metres out for each metre up, and its limits
 const VERGE = 5.7;    // level ground between the paving and the bank's foot (a cell of the floor's lattice, corner to corner)
+const TILT = 0.35, TILT_SLOPE = 0.07; // a street's paving this far (and this steeply) out of level from edge to edge: benched
+const LUMP = 0.2;     // or the ground under its middle this far off the line through the ground 8 m either way
+const BENCHED = /^(trunk|primary|secondary|tertiary|unclassified|residential|living_street)/;
 const STRAY = 2.5;    // paint this far beyond a walled cutting's paving, on no road: the tiles' edge line of a sheet of paving
 // numbers per cross-section: x, z, level, half width, ease (0 at a stretch's end, 1 inside), tx, tz, and how far the
 // verge and the bank run out beyond the paving to the right and to the left (0: a wall)
@@ -45,8 +48,8 @@ const PER = 9;
 // what is under them at the deck's level, src/shared/decks.js: a cutting stops short of them).
 // Returns the strips, each { pts: PER numbers per cross-section, lines: the road's paint as [offset to the right,
 // dashed, yellow] (roadway.js paintOf; none for a ramp, as in the tiles) }.
-export function findCuttings(roads, ground, built, decks = []) {
-  const lanesOf = roadLanes(roads.edges), runs = [], ends = new Map();
+export function findCuttings(roads, ground, built, decks = [], benches = true) {
+  const lanesOf = roadLanes(roads.edges), runs = [], ends = new Map(), work = [];
   // The streets alongside, a level up: what makes a cutting a walled one. Out in the hills the expressway runs through
   // graded cuts, the hillside coming down to its shoulder, and an upright concrete wall 10 m high there is no better
   // than the bowl: there the road lies flat and a bank rises from its shoulder to the ground as it is, BANK metres out
@@ -87,9 +90,15 @@ export function findCuttings(roads, ground, built, decks = []) {
     }
     return false;
   };
-  const underDeck = (x, z) => decks.some((d) => { const p = projectOnDeck(d, x, z); return p.inside && p.dist <= d.half + 8; });
+  const boxes = decks.map((d) => { let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity; for (let k = 0; k < d.pts.length; k += 3) { x0 = Math.min(x0, d.pts[k]); x1 = Math.max(x1, d.pts[k]); z0 = Math.min(z0, d.pts[k + 2]); z1 = Math.max(z1, d.pts[k + 2]); } const r = d.half + 8; return [x0 - r, z0 - r, x1 + r, z1 + r]; });
+  const underDeck = (x, z) => decks.some((d, i) => { const b = boxes[i]; if (x < b[0] || x > b[2] || z < b[1] || z > b[3]) return false; const p = projectOnDeck(d, x, z); return p.inside && p.dist <= d.half + 8; });
+  // The streets too (`benches`): out in the hills a street lay on the hillside as the 10 m ground has it, tilted from
+  // kerb to kerb with the slope it runs along, and anything driving it leaned over with it. A street is built on a
+  // bench: level across, the hill cut back above it and filled below. Those stretches are graded cuts as the
+  // expressway's are, whichever way the ground stands beside them.
   for (const e of roads.edges) {
-    if (!e.highway.startsWith('motorway') || e.tunnel || e.bridge || e.flyover || e.grade || e.span) continue;
+    const fast = e.highway.startsWith('motorway');
+    if (!(fast || (benches && BENCHED.test(e.highway))) || e.tunnel || e.bridge || e.flyover || e.grade || e.span) continue;
     const p = e.pts, n = p.length / 3, cum = [0];
     for (let k = 1; k < n; k++) cum.push(cum[k - 1] + Math.hypot(p[k * 3] - p[k * 3 - 3], p[k * 3 + 2] - p[k * 3 - 1]));
     const total = cum[n - 1];
@@ -107,30 +116,54 @@ export function findCuttings(roads, ground, built, decks = []) {
       c.tx = (b.x - a.x) / l; c.tz = (b.z - a.z) / l;
       // (never where a deck or a walled ramp is drawn, nor where the road stands over the ground, nor under a bridge
       // whose corridor holds the surface up)
-      c.no = (c.s >= from - 0.01 && c.s <= to + 0.01) || c.y - ground(c.x, c.z) > 0.35 || underDeck(c.x, c.z);
-      c.up = c.no ? 0 : Math.max(ground(c.x - c.tz * half, c.z + c.tx * half), ground(c.x + c.tz * half, c.z - c.tx * half)) - c.y;
-      c.deep = c.up >= DEEP;
-      c.walled = c.deep && streetOver(c.x, c.y, c.z);
+      const mid = ground(c.x, c.z);
+      c.mid = mid;
+      c.no = (c.s >= from - 0.01 && c.s <= to + 0.01) || (fast && c.y - mid > 0.35) || underDeck(c.x, c.z);
+      const gl = c.no ? 0 : ground(c.x - c.tz * half, c.z + c.tx * half), gr = c.no ? 0 : ground(c.x + c.tz * half, c.z - c.tx * half);
+      c.up = c.no || !fast ? 0 : Math.max(gl, gr) - c.y;
+      c.cut = c.up >= DEEP;
+      c.walled = c.cut && streetOver(c.x, c.y, c.z);
+      c.deep = c.cut || (!c.no && Math.abs(gl - gr) >= Math.max(TILT, TILT_SLOPE * 2 * half));
     }
+    for (let i = 2; i + 2 <= m; i++) if (!S[i].no && !S[i - 2].no && !S[i + 2].no && Math.abs(S[i].mid - (S[i - 2].mid + S[i + 2].mid) / 2) >= LUMP) S[i].deep = true;
     // the deep sections, the gaps of a few between them, and EASE on either side
-    const on = S.map((c) => c.deep), reach = Math.round(EASE / STEP);
-    for (let i = 0, last = -Infinity; i <= m; i++) if (S[i].deep) { if (i - last <= 6) for (let k = last + 1; k < i; k++) on[k] = true; last = i; }
+    // (the expressway's cuttings first, as they were, each walled or graded; then, of what is left of it and of every
+    // street, the stretches out of level: graded)
+    work.push({ e, fast, half, S, m });
+  }
+  // a walled cutting's cross-sections: no bench is cut into one or into the ground beside its walls (the ramps and
+  // the streets along the Baldorioty's trench lie on the slopes of the bowl the 10 m ground has there)
+  const walledAt = new Map(), wk = (x, z) => Math.floor(x / 32) * 65536 + Math.floor(z / 32);
+  const nearWalled = (x, z, half) => {
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+      const l = walledAt.get(wk(x + i * 32, z + j * 32));
+      if (l) for (let k = 0; k < l.length; k += 3) if ((l[k] - x) ** 2 + (l[k + 1] - z) ** 2 <= (l[k + 2] + half + 14) ** 2) return true;
+    }
+    return false;
+  };
+  for (const pass of [0, 1]) for (const { e, fast, half, S, m } of work) {
+    if (!pass && !fast) continue;
+    if (pass) for (const c of S) if (!c.taken && c.deep && nearWalled(c.x, c.z, half)) c.deep = false;
+    {
+    const flag = (c) => (pass ? c.deep && !c.taken : c.cut);
+    const on = S.map(flag), reach = Math.round(EASE / STEP);
+    for (let i = 0, last = -Infinity; i <= m; i++) if (flag(S[i])) { if (i - last <= 6) for (let k = last + 1; k < i; k++) on[k] = true; last = i; }
     const wide = on.map((v, i) => { for (let k = Math.max(0, i - reach); k <= Math.min(m, i + reach); k++) if (on[k]) return true; return false; });
-    for (let i = 0; i <= m; i++) if (S[i].no) wide[i] = false;
+    for (let i = 0; i <= m; i++) if (S[i].no || S[i].taken) wide[i] = false;
     for (let i = 0; i <= m; i++) {
       if (!wide[i]) continue;
       let j = i;
       while (j < m && wide[j + 1]) j++;
       let deep = 0, walled = 0, most = 0;
-      for (let k = i; k <= j; k++) { if (S[k].deep) { deep++; if (S[k].walled) walled++; } most = Math.max(most, S[k].up); }
+      for (let k = i; k <= j; k++) { if (S[k].cut) { deep++; if (S[k].walled) walled++; } most = Math.max(most, S[k].up); }
       if (S[j].s - S[i].s >= MIN_RUN) {
-        const lanes = Math.max(1, lanesOf(e) || e.lanes || 1), graded = !(walled >= deep * 0.5 && most <= HIGHEST);
-        const lines = e.highway.endsWith('_link') ? [] : paintOf(e, lanes).map((l) => [l.o, l.dashed ? 1 : 0, l.yellow ? 1 : 0]);
+        const lanes = Math.max(1, lanesOf(e) || e.lanes || 1), graded = pass === 1 || !(walled >= deep * 0.5 && most <= HIGHEST);
+        const lines = !fast || e.highway.endsWith('_link') ? [] : paintOf(e, lanes).map((l) => [l.o, l.dashed ? 1 : 0, l.yellow ? 1 : 0]);
         const run = { e, half, lines, graded, S: S.slice(i, j + 1), open: [i === 0, j === m] };
         if (graded) {
           // (its level: the ground under its middle, evened over 40 m. The road's own level is a low share of the ground
           // round it, src/shared/profile.js, and along a hillside that is metres under its middle: a bench cut far too deep)
-          const mid = run.S.map((c) => ground(c.x, c.z));
+          const mid = run.S.map((c) => c.mid);
           run.S = run.S.map((c, k) => { let sum = 0, cnt = 0; for (let q = Math.max(0, k - 5); q <= Math.min(mid.length - 1, k + 5); q++) { sum += mid[q]; cnt++; } return { ...c, y: sum / cnt }; });
           // each side's bank: as far out as the ground 6 m beyond the paving stands over the road, short of the next
           // road's paving; evened along the stretch
@@ -149,10 +182,12 @@ export function findCuttings(roads, ground, built, decks = []) {
           for (const c of run.S) for (let u = -1; u <= 1; u++) for (let v = -1; v <= 1; v++) for (const g of paved.get(pk(c.x + u * 64, c.z + v * 64)) ?? []) if (!seen.has(g)) { seen.add(g); run.near.push(g[0], g[1], g[2], g[3], g[4]); }
         }
         runs.push(run);
+        if (!pass) for (let k = i; k <= j; k++) { S[k].taken = true; if (!graded) { const key = wk(S[k].x, S[k].z); let l = walledAt.get(key); if (!l) walledAt.set(key, (l = [])); l.push(S[k].x, S[k].z, half); } }
         if (i === 0) ends.set(e.a, (ends.get(e.a) ?? 0) + 1);
         if (j === m) ends.set(e.b, (ends.get(e.b) ?? 0) + 1);
       }
       i = j;
+    }
     }
   }
   // (a stretch that runs on into another at a junction of the graph does not ease there)
@@ -160,7 +195,7 @@ export function findCuttings(roads, ground, built, decks = []) {
     const out = [], s0 = S[0].s, s1 = S.at(-1).s, joinA = open[0] && ends.get(e.a) > 1, joinB = open[1] && ends.get(e.b) > 1;
     const ease = (d) => { const t = Math.max(0, Math.min(1, d / EASE)); return t * t * (3 - 2 * t); };
     for (const c of S) out.push(c.x, c.z, c.y, half, Math.min(joinA ? 1 : ease(c.s - s0), joinB ? 1 : ease(s1 - c.s)), c.tx, c.tz, c.runR ?? 0, c.runL ?? 0);
-    return { pts: out, lines, graded: !!graded, near: near ?? [] };
+    return { pts: Float32Array.from(out), lines, graded: !!graded, near: near ?? [] };
   });
 }
 
@@ -220,12 +255,14 @@ export function cutField(strips, grid, tileSize = 256) {
     st.L = L; st.R = R;
   });
   const within = (t, x, z, by = 0) => cross(t[0], t[1], [x, z]) >= by && cross(t[1], t[2], [x, z]) >= by && cross(t[2], t[0], [x, z]) >= by;
-  const inside = (x, z) => {
+  // the strip (its index) whose outline holds a point, or -1
+  const which = (x, z) => {
     const list = tris.get(ck(Math.floor(x / CELL), Math.floor(z / CELL)));
-    if (!list) return false;
-    for (let k = 0; k < list.length; k++) { const b = list[k].box; if (x >= b[0] && x <= b[2] && z >= b[1] && z <= b[3] && within(list[k].tri, x, z)) return true; }
-    return false;
+    if (!list) return -1;
+    for (let k = 0; k < list.length; k++) { const b = list[k].box; if (x >= b[0] && x <= b[2] && z >= b[1] && z <= b[3] && within(list[k].tri, x, z)) return list[k].si; }
+    return -1;
   };
+  const inside = (x, z) => which(x, z) >= 0;
   // how far up a cross-section's bank (x, z) is: 0 on its paving, 1 at the bank's top and beyond, and beside a wall
   const up = (c, x, z) => {
     const dx = x - c[0], dz = z - c[1];
@@ -302,6 +339,14 @@ export function cutField(strips, grid, tileSize = 256) {
       const split = (poly) => {
         let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
         for (const [x, z] of poly) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
+        // (a polygon with every corner and its middle inside is inside whole: taken apart along each triangle of the
+        // outline, as below, the ground and the paving of a bench came out in six times the triangles)
+        {
+          let cx = 0, cz = 0, all = true;
+          for (const [x, z] of poly) { cx += x; cz += z; if (all && which(x, z) < 0) all = false; }
+          const si = all ? which(cx / poly.length, cz / poly.length) : -1;
+          if (si >= 0) { const whole = poly.slice(); whole.graded = strips[si].graded; return { ins: [whole], out: [] }; }
+        }
         let out = [poly], ins = null;
         for (const { tri, box, si } of list) {
           if (box[0] > x1 || box[2] < x0 || box[1] > z1 || box[3] < z0) continue;
@@ -367,5 +412,54 @@ export function cutField(strips, grid, tileSize = 256) {
       };
       return { split, walls: kept, paint };
     },
+  };
+}
+
+// The same, built tile by tile as it is asked for: with the streets' benches a city has hundreds of kilometres of
+// strips, and one field of them all was hundreds of megabytes in every tile worker. Each tile's field is made of the
+// strips within REACH of it (so a corner of the floor's lattice has the same height from either side of a tile's
+// edge), and the last `keep` are kept.
+export function cutFields(strips, grid, tileSize = 256, keep = 96) {
+  const fine = tileSize / Math.round(tileSize / FINE), PAD = REACH + CELL + 2 * FINE, byTile = new Map();
+  let graded = 0;
+  strips.forEach((st, si) => {
+    if (st.graded) graded++;
+    const s = st.pts, seen = new Set();
+    for (let o = 0; o < s.length; o += PER) {
+      const r = s[o + 3] + Math.max(s[o + 7], s[o + 8]) + PAD;
+      for (let i = Math.floor((s[o] - r) / tileSize); i <= Math.floor((s[o] + r) / tileSize); i++)
+        for (let j = Math.floor((s[o + 1] - r) / tileSize); j <= Math.floor((s[o + 1] + r) / tileSize); j++) {
+          const key = i * 65536 + j;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          let l = byTile.get(key); if (!l) byTile.set(key, (l = [])); l.push(si);
+        }
+    }
+  });
+  const made = new Map();
+  let lastKey = NaN, last = null;
+  const at = (x, z) => {
+    const key = Math.floor(x / tileSize) * 65536 + Math.floor(z / tileSize);
+    if (key === lastKey) return last;
+    lastKey = key;
+    const list = byTile.get(key);
+    if (!list) return (last = null);
+    let f = made.get(key);
+    if (f) { made.delete(key); made.set(key, f); return (last = f); } // (the latest asked for last)
+    f = cutField(list.map((si) => strips[si]), grid, tileSize);
+    made.set(key, f);
+    if (made.size > keep) made.delete(made.keys().next().value);
+    return (last = f);
+  };
+  const terrain = (x, z) => latticeHeight(grid, x, z, tileSize);
+  return {
+    fine, count: strips.length, graded,
+    corner: (x, z) => { const f = at(x, z); return f ? f.corner(x, z) : terrain(x, z); },
+    inside: (x, z) => { const f = at(x, z); return f ? f.inside(x, z) : false; },
+    floor: (x, z) => { const f = at(x, z); return f ? f.floor(x, z) : terrain(x, z); },
+    bankAt: (x, z) => { const f = at(x, z); return f ? f.bankAt(x, z) : 1; },
+    stray: (x, z) => { const f = at(x, z); return f ? f.stray(x, z) : false; },
+    level: (x, z) => { const f = at(x, z); return f ? f.level(x, z) : undefined; },
+    forTile: (tx, tz) => { const f = at((tx + 0.5) * tileSize, (tz + 0.5) * tileSize); return f ? f.forTile(tx, tz) : null; },
   };
 }
