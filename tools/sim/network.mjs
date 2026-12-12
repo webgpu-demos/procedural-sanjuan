@@ -14,7 +14,7 @@
 //
 // Writes data/sim/<area>/net/{plain.nod.xml, plain.edg.xml, plain.con.xml, merged.json, lanes.json, inside.json, source.json} and runs netconvert to
 // data/sim/<area>/<area>.net.xml.gz.
-// Usage: node tools/sim/network.mjs [--area=sanjuan] [--no-check] [--no-merge] [--no-painted] [--no-zipper] [--no-ror] [--no-service] [--ramps] [--no-zip-ramps] [--no-accel] [--join=18]
+// Usage: node tools/sim/network.mjs [--area=sanjuan] [--no-check] [--no-merge] [--no-painted] [--no-zipper] [--no-ror] [--no-service] [--no-ramp-speed] [--ramps] [--no-zip-ramps] [--no-accel] [--join=18]
 //        [--cluster=20] [--reach=45] [--netconvert=--opt,value,...]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -39,6 +39,7 @@ const t0 = Date.now(), log = (m) => console.log(`${((Date.now() - t0) / 1000).to
 
 // junction priority by road class: who gives way to whom where there are no lights
 const PRIORITY = { motorway: 13, trunk: 12, primary: 11, secondary: 10, tertiary: 9, unclassified: 7, residential: 6, living_street: 5, service: 4 };
+const RAMP_SPEED = { motorway: 56, trunk: 48 }; // km/h (35 and 30 mph): an untagged ramp of an expressway, of a trunk road
 const LANE = 3.0;   // lane width (m): roadsplit.mjs builds carriageways of 3 m lanes
 const NARROW = 2.6; // a two-way street of one shared lane: two narrow ones, a car's width either side of the line
 const WIDEST = 4.5; // (a lane no wider: a one-lane ramp is painted as wide as it is paved, 7 m; SUMO's junctions grow with it)
@@ -61,7 +62,12 @@ roads.edges.forEach((e, i) => {
   if (len < 0.5) return;
   const hw = e.highway.replace('_link', ''), link = e.highway.endsWith('_link');
   const priority = (PRIORITY[hw] ?? 5) - (link ? 1 : 0);
-  const speed = Math.max(4, e.maxspeed / 3.6);
+  // A ramp with no limit tagged is not driven at its expressway's (the compiler's default for it, osm.mjs): on paper
+  // it was as fast as the mainline and often shorter, and the fastest way left the expressway by a ramp and came
+  // straight back on. A quarter of the cars round PR-22 and PR-18 were routed so, 5,900 an hour over one single-lane
+  // pair on PR-22. (--no-ramp-speed: the expressway's limit, as before)
+  const rampKmh = link && flag('ramp-speed') && e.maxspeedTagged === false ? RAMP_SPEED[hw] : null;
+  const speed = Math.max(4, Math.min(e.maxspeed, rampKmh ?? Infinity) / 3.6);
   const attrs = { src: i, priority, speed: f(speed), name: e.name ?? e.ref ?? '', fast: fast(e), link };
   if (e.oneway) {
     const p = e.oneway === -1 ? [...pts].reverse() : pts, [a, b] = e.oneway === -1 ? [e.b, e.a] : [e.a, e.b];
