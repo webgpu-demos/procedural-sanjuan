@@ -1,0 +1,82 @@
+++ set -e
+++ git clone -q --depth 1 -b simres/W1 https://github.com/webgpu-demos/procedural-sanjuan /mnt/sim/from
+++ node tools/sim/network.mjs --area=sanjuan
+   0.1s 0 pinches at joins widened
+   0.2s 16 expressway stretches narrowed to the lanes beyond them
+   0.2s lanes, SUMO's against the paint, one-way roads: 16 differ (2.6 km); SUMO has more on 0 (0.0 km; expressway 0, 0.0 km)
+   0.3s 7078 joins: 42901 edges
+   0.4s 83 acceleration lanes (of 84 the client paves); 75 ramps alongside before them (3.1 km)
+   0.4s 1030 junctions joined from 2382 nodes
+   0.7s plain network: 17519 nodes (427 with lights, 112 zippers), 40568 directed edges from 36830 roads
+Success.
+   9.6s netconvert -> data/sim/sanjuan/sanjuan.net.xml.gz (13.0 MB)
+data/sim/sanjuan/sanjuan.net.xml.gz: 84980 junction links; 0 start more than 1 m behind the lane they leave
+++ mkdir -p /home/runner/work/procedural-sanjuan/procedural-sanjuan/data/sim/sanjuan/morning public/tiles/sanjuan/sim
+++ cp -r /mnt/sim/from/sim/buses.json /mnt/sim/from/sim/ferries.json /mnt/sim/from/sim/morning public/tiles/sanjuan/sim/
+++ cp /mnt/sim/from/carry/state_20700.xml.gz /mnt/sim/from/carry/taz.add.xml /mnt/sim/from/carry/busstops.add.xml /home/runner/work/procedural-sanjuan/procedural-sanjuan/data/sim/sanjuan/morning/
+++ gunzip -c /mnt/sim/from/carry/routes.rou.xml.gz
+++ gunzip -c /mnt/sim/from/carry/trips.json.gz
++++ python3 -c 'import json; print(json.load(open('\''public/tiles/sanjuan/sim/morning/index.json'\''))['\''share'\''])'
+++ SHARE=0.7
+++ timeout 335m .venv-sim/bin/python tools/sim/run.py --area=sanjuan --scenario=apagon --demand=morning --end=8.5 --share=0.7 --reroute=1 --reroute-period=300
+    2.8s sumo apagon: 5.75 h to 8.50 h ...
+Loading net-file from '/home/runner/work/procedural-sanjuan/procedural-sanjuan/data/sim/sanjuan/apagon/allway.net.xml.gz' ... done (4408ms).
+Loading additional-files from '/home/runner/work/procedural-sanjuan/procedural-sanjuan/data/sim/sanjuan/apagon/outputs.add.xml' ... done (42ms).
+Loading additional-files from '/home/runner/work/procedural-sanjuan/procedural-sanjuan/data/sim/sanjuan/morning/busstops.add.xml' ... done (9ms).
+Loading additional-files from '/home/runner/work/procedural-sanjuan/procedural-sanjuan/data/sim/sanjuan/morning/taz.add.xml' ... done (5ms).
+Loading additional-files from '/home/runner/work/procedural-sanjuan/procedural-sanjuan/data/sim/sanjuan/apagon/apagon.add.xml' ... done (4ms).
+Loading state from '/home/runner/work/procedural-sanjuan/procedural-sanjuan/data/sim/sanjuan/morning/state_20700.xml.gz' ... done (2689ms).
+Loading route-files incrementally from '/home/runner/work/procedural-sanjuan/procedural-sanjuan/data/sim/sanjuan/morning/routes.rou.xml'
+Loading done.
+Simulation version 1.28.0 started with time: 20700.00.
+Step #20700.00 (1614ms ~= 0.62*RT, ~2426.89UPS, vehicles TOT 15926 ACT 3917 BUF 0)        Step #21600.00 (202ms ~= 4.95*RT, ~25292.08UPS, vehicles TOT 21653 ACT 5109 BUF 87)       Step #22500.00 (286ms ~= 3.50*RT, ~26517.48UPS, vehicles TOT 30252 ACT 7584 BUF 931)      Step #23400.00 (440ms ~= 2.27*RT, ~20913.64UPS, vehicles TOT 39955 ACT 9202 BUF 2446)     Step #24300.00 (580ms ~= 1.72*RT, ~18060.34UPS, vehicles TOT 50007 ACT 10475 BUF 2846)    Step #25200.00 (624ms ~= 1.60*RT, ~21152.24UPS, vehicles TOT 63016 ACT 13199 BUF 2995)    Step #26100.00 (731ms ~= 1.37*RT, ~28961.70UPS, vehicles TOT 84861 ACT 21171 BUF 3242)    Step #27000.00 (919ms ~= 1.09*RT, ~31886.83UPS, vehicles TOT 110232 ACT 29304 BUF 4253)   Step #27900.00 (1016ms ~= 0.98*RT, ~30452.76UPS, vehicles TOT 129295 ACT 30940 BUF 3941)  Step #28800.00 (1092ms ~= 0.92*RT, ~26037.55UPS, vehicles TOT 142745 ACT 28433 BUF 3178)  Step #29700.00 (974ms ~= 1.03*RT, ~26018.48UPS, vehicles TOT 154676 ACT 25342 BUF 3063)   Step #30600.00 (712ms ~= 1.40*RT, ~32398.88UPS, vehicles TOT 166103 ACT 23068 BUF 3009)   
+Simulation ended at time: 30600.00.
+Reason: The final simulation step has been reached.
+Performance:
+ Duration: 7406.70s
+ Real time factor: 1.33663
+ UPS: 23686.006639
+Vehicles:
+ Inserted: 166103 (Loaded: 184682)
+ Running: 23068
+ Waiting: 3009
+ Teleports: 841 (Collisions: 60, Jam: 146, Yield: 502, Wrong Lane: 133)
+ Emergency Braking: 338
+Statistics (avg of 154100):
+ RouteLength: 8357.04
+ Speed: 9.06
+ Duration: 1150.16
+ WaitingTime: 255.46
+ TimeLoss: 620.58
+ DepartDelay: 71.58
+ DepartDelayWaiting: 438.62
+AStarRouter answered 289078 queries and explored 10641.38 edges on average.
+AStarRouter spent 3582.98s answering queries (12.39ms on average).
+AStarRouter answered 283109 queries and explored 10686.95 edges on average.
+AStarRouter spent 3530.74s answering queries (12.47ms on average).
+AStarRouter answered 276598 queries and explored 10746.44 edges on average.
+AStarRouter spent 3476.34s answering queries (12.57ms on average).
+AStarRouter answered 271657 queries and explored 10724.48 edges on average.
+AStarRouter spent 3412.10s answering queries (12.56ms on average).
+ 7416.1s sumo done
+ 7453.2s tracks: 21 M samples read, up to 6.61 h, 22768 tracks, 9595 on the road
+ 7481.7s tracks: 40 M samples read, up to 7.08 h, 41610 tracks, 15088 on the road
+ 7509.2s tracks: 62 M samples read, up to 7.37 h, 59796 tracks, 25240 on the road
+ 7531.7s tracks: 81 M samples read, up to 7.56 h, 72979 tracks, 30453 on the road
+ 7555.2s tracks: 102 M samples read, up to 7.74 h, 86094 tracks, 31002 on the road
+ 7576.6s tracks: 121 M samples read, up to 7.92 h, 97412 tracks, 29488 on the road
+ 7600.4s tracks: 141 M samples read, up to 8.12 h, 110007 tracks, 27157 on the road
+ 7622.3s tracks: 160 M samples read, up to 8.32 h, 122060 tracks, 24743 on the road
+ 7639.3s 154799 tracks from 175 M samples; peak 31272 cars on the road at once
+ 7827.8s 96 windows, 205.1 MB (gzipped)
+ 7830.3s speeds: 48 intervals x 46546 edges
+ 7831.8s done: {"total": "841", "jam": "146", "yield": "502", "wrongLane": "133"}
+++ .venv-sim/bin/python tools/sim/validate.py --area=sanjuan --scenario=apagon --flows=/mnt/res/flows-apagon.json.gz
+1226 counted roads matched; simulated/counted 0.42; GEH<5 10%, GEH<10 22%, r² 0.64
+  other                  n    4  ratio 3.46  GEH<5    0%  GEH<10    0%
+  ramps                  n  188  ratio 0.51  GEH<5   17%  GEH<10   38%
+  interstate / freeway   n  225  ratio 0.35  GEH<5    4%  GEH<10    7%
+  arterials              n  710  ratio 0.49  GEH<5    9%  GEH<10   22%
+  collectors             n   80  ratio 0.58  GEH<5   22%  GEH<10   35%
+  local                  n   19  ratio 0.28  GEH<5    5%  GEH<10    5%
+worst: [('PR-18', 14984, 1625), ('PR-18', 21296, 5182), ('PR-18', 14984, 2339), ('PR-26', 9488, 97), ('PR-26', 9488, 98), ('PR-26', 9488, 99)]
