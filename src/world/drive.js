@@ -4,7 +4,7 @@
 // Arcade physics on a bicycle model: the engine pulls less as the speed rises, the steering lock closes with
 // speed, the car's course follows where it points with grip (little under the handbrake: a slide). It rides
 // the ground, or a deck it drove onto (a flyover, a ramp: it stays up there; driving under one, it stays under).
-// It stops against the walls of the buildings (their wall faces, rasterized into a grid as the tiles come near), at
+// It slides along the walls of the buildings, met at a slant, and stops against them met square on (their wall faces, rasterized into a grid as the tiles come near), at
 // the water's edge (no driving out to sea), and against the simulated cars, which cannot swerve (they keep to their recorded way): one that would drive
 // through it fades out instead (simtraffic.js, probe).
 import * as THREE from 'three';
@@ -19,6 +19,9 @@ import { PASS } from '../shared/tileformat.js';
 
 const CELL = 1.5;              // wall grid (m)
 const WHEELBASE = 2.8, TOP = 44, BOOST = 58, REVERSE = 9;
+const TYRES = 25; // what the tyres hold across (m/s²): twice a road car's, as a game's do
+// the ways off its course a car that has met something tries, to slide along it (radians, the nearest first)
+const SLIDE = [0.07, 0.14, 0.21, 0.31, 0.44, 0.58, 0.73, 0.9, 1.08, 1.26];
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 // The walls of the buildings near a point: their faces that stand up, each laid down as the cells of a grid
@@ -227,6 +230,7 @@ export class Driver {
   start(x, z, heading, y = null) {
     this.x = x; this.z = z; this.heading = heading; this.course = heading;
     this.speed = 0; this.steer = 0; this.y = y ?? streetAt(this.surface, x, z, this.surface(x, z, -2)) + this.lift(x, z); this.pitch = 0; this.roll = 0;
+    this.gas = 0; this.brk = 0; this.gripNow = 9; this.lean = 0; this.dive = 0; // (the pedals as the foot has them, the tyres' hold, the body on its springs)
     this.bump = 0; this.on = true; this.mesh.visible = this.beams.visible = true; this.parked = null;
     this.ghost = 2; // (seconds: set down in a queue of traffic, it drives out of it before anything stops it)
   }
@@ -248,26 +252,49 @@ export class Driver {
     const steerIn = (k('KeyA', 'ArrowLeft') ? 1 : 0) - (k('KeyD', 'ArrowRight') ? 1 : 0), boost = k('ShiftLeft', 'ShiftRight');
     const top = boost ? BOOST : TOP;
     let v = this.speed;
+    const v0 = v;
+    // The pedals go down and come up as a foot does, not as a key does: the engine's pull and the brakes' bite came
+    // on whole in one frame, and the car lurched at every touch.
+    this.gas += (gas - this.gas) * (1 - Math.exp(-dt * (gas ? 6 : 10)));
+    this.brk += (brake - this.brk) * (1 - Math.exp(-dt * (brake ? 12 : 14)));
     // engine, brakes, reverse; rolling resistance and air
-    if (gas) v += (v < 0 ? 14 : 5.6 * (1 - (v / top) ** 2) * (boost ? 1.6 : 1)) * dt; // (0-100 km/h in about 6 s)
-    if (brake) v -= (v > 0.5 ? 9.5 : 5 * (1 - Math.min(1, -v / REVERSE))) * dt; // (as hard as tyres hold on dry asphalt: it was 1.6 g)
+    v += this.gas * (v < 0 ? 14 : 5.6 * (1 - (v / top) ** 2) * (boost ? 1.6 : 1)) * dt; // (0-100 km/h in about 6 s)
+    if (v > 0.5) v -= this.brk * 9.5 * (0.3 + 0.7 * smooth(0.3, 2.5, v)) * dt; // (as hard as tyres hold on dry asphalt, eased over the last metre: it stopped with a jolt)
+    else if (brake) v -= this.brk * 5 * (1 - Math.min(1, -v / REVERSE)) * dt; // (stopped, the same pedal backs it up)
     if (!gas && !brake) v -= Math.sign(v) * Math.min(Math.abs(v), (0.5 + 0.06 * Math.abs(v)) * dt);
     if (hand) v -= Math.sign(v) * Math.min(Math.abs(v), 7 * dt);
     // (held to the push's top speed whether Shift is down or not: let go at 58 m/s, the car was at 46 the next frame.
     // Over its top speed the engine's share above is negative: it comes down on its own.)
     v = THREE.MathUtils.clamp(v, -REVERSE, BOOST + 2);
-    // steering: the lock closes as the speed rises; the wheel comes back by itself
-    const lock = 0.6 / (1 + Math.abs(v) / 11);
-    this.steer += (steerIn * lock - this.steer) * (1 - Math.exp(-dt * (steerIn ? 5 : 7)));
-    // (and no tighter than the tyres hold: 8.5 m/s² across, 12 let go with the handbrake. The wheel alone turned it
-    // at 31 m/s² at 20 m/s and 8 g flat out, a U-turn 23 m wide at 158 km/h.)
-    const most = (hand ? 12 : 8.5) / Math.max(Math.abs(v), 3);
-    const yaw = THREE.MathUtils.clamp((v / WHEELBASE) * Math.tan(this.steer) * (hand ? 1.7 : 1), -most, most);
+    // Steering: the lock closes as the speed rises; the wheel comes over in a tenth of a second and back by itself.
+    const lock = 0.62 / (1 + Math.abs(v) / 20);
+    this.steer += (steerIn * lock - this.steer) * (1 - Math.exp(-dt * (steerIn ? 8 : 9)));
+    // The car points where the wheel turns it and goes where its tyres can take it, and the two are not the same
+    // thing. (They were: the nose was held to what the tyres could do, 30 m/s² across, and the course followed it
+    // at once, so the car cornered on rails at 3 g and then simply would not turn any more.)
+    //   - the nose comes round with the wheel, up to half again faster than the tyres can bend the car's path
+    //     (more with the handbrake), and at a crawl as if it rolled a little faster than it does;
+    //   - the path bends towards the nose no faster than the tyres hold: TYRES across, half with the rear wheels
+    //     locked; the hold comes back over half a second when the handbrake is let go, not in one frame;
+    //   - the angle between the two, the slide, pulls the nose back into line (the tyres' own righting), so held
+    //     hard into a bend the car settles a few degrees sideways and no further, and let go it straightens by
+    //     itself; and what slides sideways loses speed.
+    const av = Math.abs(v);
+    const hold = hand ? 2 : 9;
+    this.gripNow += (hold - this.gripNow) * (1 - Math.exp(-dt * (hold < this.gripNow ? 10 : 2.5)));
+    const tyres = TYRES * (0.5 + 0.5 * (this.gripNow - 2) / 7);
+    const vy = Math.sign(v) * (av + 2.5 * smooth(0.3, 2, av) * (1 - smooth(5, 12, av)));
+    const most = (hand ? 2.6 : 1.5) * TYRES / Math.max(av, 3);
+    let slip = this.heading - this.course; slip = Math.atan2(Math.sin(slip), Math.cos(slip));
+    const yaw = THREE.MathUtils.clamp((vy / WHEELBASE) * Math.tan(this.steer) * (hand ? 1.5 : 1), -most, most) - slip * (hand ? 1.8 : 3.2) * smooth(2, 8, av);
     this.heading += yaw * dt;
-    // the course follows the heading with grip (the handbrake lets go of it: a slide)
-    const grip = hand ? 1.6 : 9;
     let dc = this.heading - this.course; dc = Math.atan2(Math.sin(dc), Math.cos(dc));
-    this.course += dc * (1 - Math.exp(-dt * grip));
+    // (at a walk the path is the nose's: nothing slides at 10 km/h)
+    const bend = THREE.MathUtils.clamp(dc * (1 - Math.exp(-dt * this.gripNow * (1 + 2 * (1 - smooth(3, 12, av))))), -(tyres / Math.max(av, 1)) * dt, (tyres / Math.max(av, 1)) * dt);
+    this.course += bend;
+    v -= Math.sign(v) * Math.min(av, av * (1 - Math.cos(dc)) * 3 * dt);
+    // (what the body feels, for its springs below: across, and along)
+    const idt = dt > 1e-5 ? 1 / dt : 0, across = bend * idt * v, along = (v - v0) * idt;
     const nx = this.x + Math.sin(this.course) * v * dt, nz = this.z + Math.cos(this.course) * v * dt;
     // walls: the nose (or the tail, backing up) and its corners
     const half = this.spec.L * 0.5, side = this.spec.spec.W * 0.5, s = Math.sin(this.heading), c = Math.cos(this.heading), dir = v >= 0 ? 1 : -1;
@@ -281,25 +308,55 @@ export class Driver {
     // the car itself stands on what it may: somewhere the decks do not cover as drawn, it can still drive out.)
     const paved = (x, z) => this.decks.cornerOn(x, z, this.y) || (this.decks.ground.on(x, z) && Math.abs(streetAt(this.surface, x, z, this.y) + this.lift(x, z) - this.y) < 0.4);
     const parapet = this.onDeck && paved(this.x, this.z) ? (x, z) => !paved(x, z) : () => false;
-    let hitWall = Math.abs(v) > 0.05 && probes.some(([a, b]) => { const x = nx + c * a + s * b, z = nz - s * a + c * b; return this.walls.blocked(x, z) || water(x, z) || parapet(x, z); });
+    // (and a cutting's wall: across its outline with the ground a metre up or down on the other side, cuttings.js)
+    const here = this.cut ? this.cut.inside(this.x, this.z) : false, level = this.surface(this.x, this.z, -2);
+    const cutting = this.cut ? (x, z) => this.cut.inside(x, z) !== here && Math.abs(this.surface(x, z, -2) - level) > 1 && Math.abs(this.y - level) < 1.5 : () => false;
     // the street's things and the vehicles round about (collide.js: the simulated cars, the traffic, the car
     // parked): one met from outside stops it; one it is already inside of it drives out of (set down in a queue,
     // the first seconds it may drive through the cars at all: ghost)
-    let hitCar = null;
     this.ghost = Math.max(0, this.ghost - dt);
     const sim = this.sim();
     if (sim) sim.probe = [this.x, this.z];
-    if (this.collider && Math.abs(v) > 0.05) {
-      const W = this.spec.spec.W, from = vehicleCapsule(this.x, this.z, this.heading, this.spec.L, W).slice(0, 4), to = vehicleCapsule(nx, nz, this.heading, this.spec.L, W).slice(0, 4);
-      const hit = this.collider.blocked(from, to, W / 2, this.y);
-      if (hit && !hit.vehicle) hitWall = true;
-      else if (hit && !this.ghost) hitCar = hit.vehicle;
+    const W = this.spec.spec.W, from = this.collider ? vehicleCapsule(this.x, this.z, this.heading, this.spec.L, W).slice(0, 4) : null;
+    // what the car, moved to (x, z) and pointing h, would run into: 'wall' (a wall, the water, a parapet, a thing of
+    // the street), a vehicle, or null
+    const meets = (x, z, h = this.heading) => {
+      const hs = Math.sin(h), hc = Math.cos(h);
+      if (probes.some(([a, b]) => { const px = x + hc * a + hs * b, pz = z - hs * a + hc * b; return this.walls.blocked(px, pz) || water(px, pz) || parapet(px, pz) || cutting(px, pz); })) return 'wall';
+      const hit = from && this.collider.blocked(from, vehicleCapsule(x, z, h, this.spec.L, W).slice(0, 4), W / 2, this.y);
+      return !hit ? null : !hit.vehicle ? 'wall' : this.ghost ? null : hit.vehicle;
+    };
+    const hit = Math.abs(v) > 0.05 ? meets(nx, nz) : null;
+    this.hit = 0; // (how hard it met something this frame, 0..1: heard, sound.js)
+    if (!hit) { this.x = nx; this.z = nz; }
+    else {
+      // It slides along what it met: the way nearest its own that is clear (the side it steers to first), keeping
+      // the share of its speed that goes that way, its nose coming round to it. (Any touch stopped it dead and threw
+      // it back: against a pole or a wall met at a slant it stood at 0 km/h with the throttle down, and only
+      // backing out freed it.) Met square on, nothing is clear: it stops and is thrown back, as before.
+      const first = this.steer < 0 ? -1 : 1;
+      let slid = false;
+      for (let i = 0; i < SLIDE.length * 2 && !slid; i++) {
+        const a = SLIDE[i >> 1], co = this.course + a * (i & 1 ? -first : first), k = Math.cos(a);
+        const x = this.x + Math.sin(co) * v * k * dt, z = this.z + Math.cos(co) * v * k * dt;
+        if (meets(x, z)) continue;
+        slid = true;
+        this.hit = Math.min(1, Math.abs(v) * Math.sin(a) / 15);
+        this.bump = Math.max(this.bump, this.hit); // (the camera feels what it lost)
+        this.x = x; this.z = z; this.course = co;
+        // (no slower than a crawl: nose on to a trunk the only clear way is far round, a third of its speed a frame,
+        // and it wore down to a stand against the tree with the throttle down)
+        v = Math.sign(v) * Math.max(Math.abs(v) * k, Math.min(Math.abs(v), 2));
+        // (the nose round to the way it goes, if it has the room to swing there)
+        const dh = Math.atan2(Math.sin(co - this.heading), Math.cos(co - this.heading)) * (1 - Math.exp(-dt * 8));
+        if (!meets(x, z, this.heading + dh)) this.heading += dh;
+      }
+      if (!slid) {
+        this.bump = this.hit = Math.min(1, Math.abs(v) / 15); // (the camera feels it)
+        v = -v * (hit === 'wall' ? 0.25 : 0.15);
+        if (hit !== 'wall') v += hit.speed * Math.cos(hit.heading - this.course) * 0.4; // (pushed along by it)
+      }
     }
-    if (hitWall || hitCar) {
-      this.bump = Math.min(1, Math.abs(v) / 15); // (the camera feels it)
-      v = -v * (hitWall ? 0.25 : 0.15);
-      if (hitCar) v += hitCar.speed * Math.cos(hitCar.heading - this.course) * 0.4; // (pushed along by it)
-    } else { this.x = nx; this.z = nz; }
     this.speed = v;
     // the ground, or the deck it is on: a deck near its height (a ramp grows out of the road a step at a time,
     // so the car climbs onto it; driving under a flyover, the deck is far above and the ground is the way)
@@ -321,7 +378,11 @@ export class Driver {
       this.roll += (Math.atan(THREE.MathUtils.clamp(r, -0.4, 0.4) / 1.8) - this.roll) * (1 - Math.exp(-dt * 8));
     }
     // the body leans out of a turn and dips under the brakes
-    const lean = THREE.MathUtils.clamp(yaw * v * 0.012, -0.06, 0.06), dive = brake && v > 1 ? 0.025 : gas ? -0.012 : 0;
+    // (on its springs: it rolls with what pushes it sideways and pitches with the brakes and the engine, and takes a
+    // moment to do it. It was set from the keys: a step of the nose at every touch of the brake.)
+    this.lean += (THREE.MathUtils.clamp(across * 0.0035, -0.075, 0.075) - this.lean) * (1 - Math.exp(-dt * 6));
+    this.dive += (THREE.MathUtils.clamp(-along * 0.004, -0.022, 0.04) - this.dive) * (1 - Math.exp(-dt * 7));
+    const lean = this.lean, dive = this.dive;
     this.bump *= Math.exp(-dt * 6);
     const m = this.m;
     m.makeRotationY(this.heading).multiply(new THREE.Matrix4().makeRotationX(-this.pitch + dive)).multiply(new THREE.Matrix4().makeRotationZ(this.roll + lean));
@@ -332,7 +393,9 @@ export class Driver {
     this.turned += (v * dt) / this.wheelR;
     this.wheel.array[0] = this.turned; this.wheel.array[1] = wheelBlur(Math.abs(v), this.wheelR); this.wheel.needsUpdate = true;
     this.mesh.material.userData.reverse.value = v < -0.3 ? 1 : 0;
-    this.view = { x: this.x, y: this.y, z: this.z, heading: this.heading, speed: Math.abs(v), kmh: Math.abs(v) * 3.6, bump: this.bump, reversing: v < -0.3 };
+    this.view = { x: this.x, y: this.y, z: this.z, heading: this.heading, course: this.course, speed: Math.abs(v), kmh: Math.abs(v) * 3.6, bump: this.bump, reversing: v < -0.3,
+      // (for the ear, sound.js: the throttle; how far the tyres slide, the angle between where it points and where it goes by its speed; a knock)
+      throttle: this.gas, slip: Math.abs(Math.atan2(Math.sin(this.heading - this.course), Math.cos(this.heading - this.course))) * Math.abs(v), hit: this.hit };
   }
 }
 
