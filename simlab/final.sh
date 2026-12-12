@@ -27,7 +27,7 @@ morning)
       $PY simlab/calibrate.py --routes=$S/morning/routes.rou.xml --trips=$S/morning/trips.json --out=$S/morning --from-share=${SCALE:-1} $CALIB
       cp $S/morning/points.json $RES/; fi
     timeout ${LIMIT:-320}m $PY tools/sim/run.py --area=sanjuan --scenario=morning --demand=morning --end=10.25 --share=${SHARE:-${SCALE:-1}} $RUNARGS
-    $PY tools/sim/validate.py --area=sanjuan --scenario=morning
+    mkdir -p $RES/carry; $PY tools/sim/validate.py --area=sanjuan --scenario=morning --flows=$RES/carry/flows.json.gz   # (the flows kept: the run can be scored again)
     if [ -n "$CALIB" ]; then $PY simlab/holdout.py --points=$S/morning/points.json --edgedata=$S/morning/edgedata.xml --out=$RES/holdout.json; fi
     ) > $RES/all.txt 2>&1
   code=$?
@@ -44,7 +44,7 @@ apagon)
     gunzip -c $W/from/carry/routes.rou.xml.gz > $S/morning/routes.rou.xml; gunzip -c $W/from/carry/trips.json.gz > $S/morning/trips.json
     SHARE=$(python3 -c "import json; print(json.load(open('$T/morning/index.json'))['share'])")
     timeout ${LIMIT:-320}m $PY tools/sim/run.py --area=sanjuan --scenario=apagon --demand=morning --end=8.5 --share=$SHARE $RUNARGS
-    $PY tools/sim/validate.py --area=sanjuan --scenario=apagon ) > $RES/all.txt 2>&1
+    $PY tools/sim/validate.py --area=sanjuan --scenario=apagon --flows=$RES/flows-apagon.json.gz ) > $RES/all.txt 2>&1
   code=$?
   cp $S/apagon/stats.xml $RES/stats-apagon.xml
   cp -r $T/apagon $RES/sim/ ;;
