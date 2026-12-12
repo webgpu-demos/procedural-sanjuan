@@ -186,8 +186,12 @@ const FACADE_MAIN = /* glsl */ `
     bool oldShop = shop && cat < 2.5;
     if (oldShop) r = vec4(0.17, 0.83, 0.0, 0.8);
     float valid = step(0.0, v) * step(v, height - 0.9);
+    // a house's front door: one ground-floor bay in four or so, a metre wide and 2.1 m high from the floor
+    bool house = cat < 0.5, flats = cat > 0.5 && cat < 1.5;
+    bool door = house && row < 0.5 && hash12(room + 17.0) < 0.27;
+    if (door) r = vec4(0.3, min(0.92, 0.3 + 1.0 / max(cellW, 1.2)), 0.0, min(0.9, 2.1 / floorH));
     // houses and apartments: some bays are plain wall
-    if (cat < 2.5 && !shop) valid *= step(0.2, hash12(room + 41.0));
+    if (cat < 2.5 && !shop && !door) valid *= step(0.2, hash12(room + 41.0));
     // a shed: a loading door here and there on the ground, a band of high windows on some bays, the rest blank
     if (cat > 5.5) {
       bool top = v + floorH > height - 0.9;
@@ -318,6 +322,55 @@ const FACADE_MAIN = /* glsl */ `
     float daylight = (1.0 - uNight) * (shop ? 0.3 : cat > 4.5 && cat < 5.5 ? 0.06 : 0.12);
     float power = gridPower(seed);
     gEmissive = pane * interior * (daylight + uNight * on * glow * 1.25 * lamp * power);
+    // The houses and the walk-ups of Puerto Rico, as built: concrete, with aluminium louvre windows (ventanas Miami)
+    // more often than glass, iron grilles (rejas) over many of them, a concrete sill under each and a hood over some,
+    // a panelled front door, the foot of the wall painted darker, and the edge of the roof slab along the top.
+    // (They had been coloured boxes with a few dark panes.)
+    if ((house || flats) && !shop) {
+      float near = 1.0 - far, wxm = wx * cellW, wym = wy * floorH, hk = fract(seed * 19.3);
+      if (door) {
+        float k = fract(seed * 13.1);
+        vec3 doorCol = k < 0.35 ? vec3(0.62, 0.6, 0.56) : k < 0.6 ? vec3(0.2, 0.12, 0.065) : k < 0.8 ? vec3(0.05, 0.15, 0.19) : vec3(0.28, 0.06, 0.05);
+        float lx = (fx - r.x) / (r.y - r.x), ly = fy / r.w, wl = max(fwidth(lx), 1e-4), wly = max(fwidth(ly), 1e-4);
+        float panel = box(lx, 0.14, 0.86, wl) * (box(ly, 0.08, 0.44, wly) + box(ly, 0.52, 0.92, wly)) * near;
+        diffuseColor.rgb = mix(diffuseColor.rgb, doorCol * (1.0 - 0.2 * panel), inWin * (1.0 - frame));
+        gRough = mix(gRough, 0.6, inWin); gMetal = mix(gMetal, 0.0, inWin); gNm = mix(gNm, vec3(0.0, 0.0, 1.0), inWin);
+        gEmissive *= 1.0 - inWin; pane = 0.0;
+      } else {
+        float louv = step(hk, house ? 0.72 : 0.42), L = pane * louv;
+        float sl = fract(pm.y / 0.105), wsl = max(fwidth(pm.y) / 0.105, 1e-4), gap = 1.0 - box(sl, 0.12, 1.0, wsl);
+        float slat = mix(mix(mix(0.45, 1.0, smoothstep(0.12, 0.95, sl)), 0.1, gap), 0.7, smoothstep(0.25, 0.7, wsl));
+        float ak = fract(seed * 37.9);
+        vec3 alu = ak < 0.5 ? vec3(0.74, 0.75, 0.76) : ak < 0.8 ? vec3(0.88, 0.88, 0.86) : vec3(0.2, 0.15, 0.11);
+        diffuseColor.rgb = mix(diffuseColor.rgb, alu * slat, L);
+        gRough = mix(gRough, 0.4, L); gMetal = mix(gMetal, ak < 0.5 ? 0.65 : 0.0, L); gNm = mix(gNm, vec3(0.0, 0.0, 1.0), L);
+        gEmissive *= 1.0 - 0.72 * L; // (at night the light leaks between the slats)
+        pane *= 1.0 - louv;
+        // the sill, and over some windows a concrete hood and its shade
+        float across = box(pm.x, wmin.x - 0.08, wmax.x + 0.08, wxm), hooded = step(0.5, fract(seed * 29.1));
+        float sill = across * box(pm.y, wmin.y - 0.1, wmin.y - 0.01, wym) * valid * near;
+        float hood = across * box(pm.y, wmax.y + 0.02, wmax.y + 0.13, wym) * valid * near * hooded;
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.7, 0.69, 0.65), max(sill, hood));
+        diffuseColor.rgb *= 1.0 - 0.22 * across * box(pm.y, wmin.y - 0.24, wmin.y - 0.1, wym) * valid * near;
+        diffuseColor.rgb *= 1.0 - 0.3 * hooded * across * box(pm.y, wmax.y - 0.22, wmax.y + 0.02, wym) * valid * near;
+      }
+      // rejas: upright bars a hand apart between rails, white or black
+      if (hash12(room + 77.0) < (house ? 0.6 : row < 0.5 ? 0.7 : 0.15)) {
+        float gx = fract(pm.x / 0.13), wg = max(fwidth(pm.x) / 0.13, 1e-4), mid = (wmin.y + wmax.y) * 0.5;
+        float bars = 1.0 - box(gx, 0.08, 0.92, wg);
+        float rail = max(max(box(pm.y, wmin.y + 0.03, wmin.y + 0.065, wym), box(pm.y, wmax.y - 0.065, wmax.y - 0.03, wym)), box(pm.y, mid - 0.017, mid + 0.017, wym));
+        float G = mix(max(bars, rail), 0.2, smoothstep(0.3, 0.8, wg)) * inWin * (1.0 - smoothstep(0.8, 2.5, wg));
+        vec3 iron = fract(seed * 5.1) < 0.6 ? vec3(0.85, 0.85, 0.83) : vec3(0.04, 0.04, 0.045);
+        diffuseColor.rgb = mix(diffuseColor.rgb, iron, G);
+        gRough = mix(gRough, 0.5, G); gEmissive *= 1.0 - G; pane *= 1.0 - G;
+      }
+      // the foot of the wall painted darker; the roof slab's edge and the shade under it
+      float wvm = max(fwidth(v), 1e-4), plain = 1.0 - inWin;
+      diffuseColor.rgb *= 1.0 - 0.2 * (1.0 - smoothstep(0.75 - wvm, 0.75 + wvm, v)) * step(fract(seed * 43.7), 0.55) * plain;
+      float slab = box(v, height - 0.2, height + 0.04, wvm);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.6, 0.59, 0.56) * (0.88 + 0.24 * vnoise(st * 0.6 + seed * 9.0)), slab * 0.8);
+      diffuseColor.rgb *= 1.0 - 0.24 * box(v, height - 0.5, height - 0.2, wvm) * near;
+    }
     // The sun in the glass. Each pane sits a little out of true and float glass is never quite flat, so the
     // mirrored sun is a hot core with a glare around it that wanders from pane to pane as the view moves. The
     // third, wide term is not physics: the true mirror image is only seen from below the sun's own height, and
@@ -476,7 +529,7 @@ function facadeMaterial(tex) {
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directSpecular += gGlint * smoothstep(0.0, 0.002, dot(reflectedLight.directDiffuse, vec3(0.333)));')
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.a = 1.0 - 0.95 * gPane;');
   };
-  m.customProgramCacheKey = () => 'facade-v32';
+  m.customProgramCacheKey = () => 'facade-v33';
   return m;
 }
 
@@ -630,7 +683,10 @@ const GROUND_MAIN = /* glsl */ `
       gSand = warm * smoothstep(0.25, 0.5, dot(photo, vec3(0.3, 0.59, 0.11)));
       float pl = dot(photo, vec3(0.3, 0.59, 0.11)), lit = smoothstep(0.03, 0.55, pl);
       vec3 grassTex = texture(uGroundAlb, vec3(gst, 2.0)).rgb * 2.0, dirtTex = texture(uGroundAlb, vec3(dst, 3.0)).rgb * 2.0;
-      vec3 paveTex = texture(uGroundAlb, vec3(pst, 0.0)).rgb * 2.0;
+      // (paving that is light in the photo is concrete, a yard or a driveway, in slabs with their joints; only the dark
+      // is asphalt: every yard between the houses had been a cracked car park)
+      float slabbed = smoothstep(0.07, 0.2, pl) * (1.0 - veg) * (1.0 - warm);
+      vec3 paveTex = mix(texture(uGroundAlb, vec3(pst, 0.0)).rgb, texture(uGroundAlb, vec3(dst, 3.0)).rgb, slabbed) * 2.0;
       vec3 grassCol = mix(vec3(0.042, 0.064, 0.024), vec3(0.115, 0.16, 0.052), lit);   // under trees .. open lawn
       vec3 dirtCol = mix(vec3(0.105, 0.082, 0.058), vec3(0.285, 0.22, 0.15), lit);
       vec3 paveCol = mix(vec3(0.082, 0.082, 0.078), vec3(0.34, 0.335, 0.32), lit);
@@ -639,6 +695,10 @@ const GROUND_MAIN = /* glsl */ `
       float px = max(max(fwidth(st.x), fwidth(st.y)), 1e-3);
       float detail = mix(1.0, 0.8 + 0.4 * vnoise(st * 0.33), 1.0 - smoothstep(0.7, 3.0, px))
                    * mix(1.0, 0.85 + 0.3 * vnoise(st * 0.083 + 7.1), 1.0 - smoothstep(3.0, 12.0, px)) * (0.92 + 0.16 * blotch);
+      vec2 jq = vWPos.xz / 3.2, jf = abs(fract(jq) - 0.5), jw = fwidth(jq);
+      float joint = (1.0 - smoothstep(0.0, 0.012 + jw.x, 0.5 - jf.x)) + (1.0 - smoothstep(0.0, 0.012 + jw.y, 0.5 - jf.y));
+      float slabTone = 0.93 + 0.14 * hash12(floor(jq) + 3.7);
+      cls *= mix(1.0, 1.45 * slabTone * (1.0 - 0.3 * min(joint, 1.0) * (1.0 - smoothstep(0.03, 0.25, max(jw.x, jw.y)))), slabbed);
       diffuseColor.rgb = mix(cls, photo * 0.55, 0.2) * detail;
       gNm = mix(mix(texture(uGroundNor, vec3(pst, 0.0)).xyz, texture(uGroundNor, vec3(dst, 3.0)).xyz, warm), texture(uGroundNor, vec3(gst, 2.0)).xyz, veg) * 2.0 - 1.0;
       gNm = normalize(vec3(gNm.x * 0.55, -gNm.y * 0.55, gNm.z));
@@ -798,7 +858,7 @@ function groundMaterial(tex, { fixedLayer = -1, ...params } = {}) {
         '\n#ifdef MATTE\nreflectedLight.indirectSpecular *= MATTE; reflectedLight.directSpecular *= MATTE;\n#endif')
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.a = 1.0 - 0.95 * gMirror;');
   };
-  m.customProgramCacheKey = () => 'ground-v15';
+  m.customProgramCacheKey = () => 'ground-v17';
   return m;
 }
 
