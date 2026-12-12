@@ -35,8 +35,8 @@ const CELL = 32;
 export const FINE = 4;
 const BANK = 1.0, BANK_MIN = 2, BANK_MAX = 10; // a graded cut's bank: metres out for each metre up, and its limits
 const VERGE = 5.7;    // level ground between the paving and the bank's foot (a cell of the floor's lattice, corner to corner)
-const TILT = 0.25, TILT_SLOPE = 0.045; // a street's paving this far (and this steeply) out of level from edge to edge: benched
-const LUMP = 0.15;    // or the ground under its middle this far off the line through the ground 8 m either way
+const TILT = 0.35, TILT_SLOPE = 0.07; // a street's paving this far (and this steeply) out of level from edge to edge: benched
+const LUMP = 0.2;     // or the ground under its middle this far off the line through the ground 8 m either way
 const BENCHED = /^(trunk|primary|secondary|tertiary|unclassified|residential|living_street)/;
 const STRAY = 2.5;    // paint this far beyond a walled cutting's paving, on no road: the tiles' edge line of a sheet of paving
 // numbers per cross-section: x, z, level, half width, ease (0 at a stretch's end, 1 inside), tx, tz, and how far the
@@ -255,12 +255,14 @@ export function cutField(strips, grid, tileSize = 256) {
     st.L = L; st.R = R;
   });
   const within = (t, x, z, by = 0) => cross(t[0], t[1], [x, z]) >= by && cross(t[1], t[2], [x, z]) >= by && cross(t[2], t[0], [x, z]) >= by;
-  const inside = (x, z) => {
+  // the strip (its index) whose outline holds a point, or -1
+  const which = (x, z) => {
     const list = tris.get(ck(Math.floor(x / CELL), Math.floor(z / CELL)));
-    if (!list) return false;
-    for (let k = 0; k < list.length; k++) { const b = list[k].box; if (x >= b[0] && x <= b[2] && z >= b[1] && z <= b[3] && within(list[k].tri, x, z)) return true; }
-    return false;
+    if (!list) return -1;
+    for (let k = 0; k < list.length; k++) { const b = list[k].box; if (x >= b[0] && x <= b[2] && z >= b[1] && z <= b[3] && within(list[k].tri, x, z)) return list[k].si; }
+    return -1;
   };
+  const inside = (x, z) => which(x, z) >= 0;
   // how far up a cross-section's bank (x, z) is: 0 on its paving, 1 at the bank's top and beyond, and beside a wall
   const up = (c, x, z) => {
     const dx = x - c[0], dz = z - c[1];
@@ -337,6 +339,14 @@ export function cutField(strips, grid, tileSize = 256) {
       const split = (poly) => {
         let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
         for (const [x, z] of poly) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
+        // (a polygon with every corner and its middle inside is inside whole: taken apart along each triangle of the
+        // outline, as below, the ground and the paving of a bench came out in six times the triangles)
+        {
+          let cx = 0, cz = 0, all = true;
+          for (const [x, z] of poly) { cx += x; cz += z; if (all && which(x, z) < 0) all = false; }
+          const si = all ? which(cx / poly.length, cz / poly.length) : -1;
+          if (si >= 0) { const whole = poly.slice(); whole.graded = strips[si].graded; return { ins: [whole], out: [] }; }
+        }
         let out = [poly], ins = null;
         for (const { tri, box, si } of list) {
           if (box[0] > x1 || box[2] < x0 || box[1] > z1 || box[3] < z0) continue;

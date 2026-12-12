@@ -685,7 +685,7 @@ const GROUND_MAIN = /* glsl */ `
       vec3 grassTex = texture(uGroundAlb, vec3(gst, 2.0)).rgb * 2.0, dirtTex = texture(uGroundAlb, vec3(dst, 3.0)).rgb * 2.0;
       // (paving that is light in the photo is concrete, a yard or a driveway, in slabs with their joints; only the dark
       // is asphalt: every yard between the houses had been a cracked car park)
-      float slabbed = smoothstep(0.07, 0.2, pl) * (1.0 - veg) * (1.0 - warm);
+      float slabbed = smoothstep(0.07, 0.2, pl) * (1.0 - veg) * (1.0 - smoothstep(0.0, 0.3, warm));
       vec3 paveTex = mix(texture(uGroundAlb, vec3(pst, 0.0)).rgb, texture(uGroundAlb, vec3(dst, 3.0)).rgb, slabbed) * 2.0;
       vec3 grassCol = mix(vec3(0.042, 0.064, 0.024), vec3(0.115, 0.16, 0.052), lit);   // under trees .. open lawn
       vec3 dirtCol = mix(vec3(0.105, 0.082, 0.058), vec3(0.285, 0.22, 0.15), lit);
@@ -858,7 +858,7 @@ function groundMaterial(tex, { fixedLayer = -1, ...params } = {}) {
         '\n#ifdef MATTE\nreflectedLight.indirectSpecular *= MATTE; reflectedLight.directSpecular *= MATTE;\n#endif')
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.a = 1.0 - 0.95 * gMirror;');
   };
-  m.customProgramCacheKey = () => 'ground-v17';
+  m.customProgramCacheKey = () => 'ground-v18';
   return m;
 }
 
