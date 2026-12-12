@@ -853,6 +853,18 @@ export function buildTile(tile, grid, tileSize, surface = (x, z) => sampleGrid(g
     if (yellow.length) more.push({ kind: AREA.MARK_YELLOW, code: 0, polygons: yellow.map((r) => [r]) });
     if (more.length) tile = { ...tile, areas: [...tile.areas, ...more] };
   }
+  // (a building on a street's bench or its bank stands on the ground as graded: its base goes up or down with the
+  // lowest ground at its walls, or the fill below a street buried its ground floor)
+  if (cuttings) {
+    const moved = (b) => {
+      if (b.flags & BFLAG.RAISED || b.surfaces?.length) return 0;
+      let was = Infinity, now = Infinity, any = false;
+      for (const rings of b.polygons) { const r = rings[0]; for (let k = 0; k < r.length; k += 2) { const c = cuttings.level(r[k], r[k + 1]), g = latticeHeight(grid, r[k], r[k + 1], tileSize); if (c !== undefined) any = true; was = Math.min(was, g); now = Math.min(now, c ?? g); } }
+      return any && Math.abs(now - was) > 0.1 ? now - was : 0;
+    };
+    const by = tile.buildings.map(moved);
+    if (by.some((d) => d)) tile = { ...tile, buildings: tile.buildings.map((b, i) => (by[i] ? { ...b, base: b.base + by[i] } : b)) };
+  }
   const ch = channels?.forTile(tile.tx, tile.tz), cut = ch?.cut ?? null, cutFloor = cu && createDraper({ step: cuttings.fine }, cuttings.corner, tileSize);
   // the terrain's triangles: what the channels leave of what the cuttings leave
   const left = !cu ? cut : (P) => {

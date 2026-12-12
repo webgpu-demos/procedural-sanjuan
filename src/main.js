@@ -264,7 +264,7 @@ landDecks(roads, (x, z) => streamer.ground(x, z)); // (decks flush with the stre
 mergeDecks(roads, (x, z) => streamer.ground(x, z)); // (a ramp at the expressway's level where their decks overlap: world/roadlevel.js)
 streamer.pads(deckPads(roads, (x, z) => streamer.ground(x, z))); // (and the ground level with a deck where it lands on it)
 // (the expressway in its cuttings: a floor at the road's level between walls, where the 10 m ground has a bowl: src/shared/cuttings.js)
-streamer.cuttings(params.has('nocut') ? [] : findCuttings(roads, (x, z) => streamer.ground(x, z), structureEdges(roads.edges, (x, z) => streamer.ground(x, z)), manifest.decks ?? []));
+{ const t0 = performance.now(); const strips = params.has('nocut') ? [] : findCuttings(roads, (x, z) => streamer.ground(x, z), structureEdges(roads.edges, (x, z) => streamer.ground(x, z)), manifest.decks ?? [], !params.has('nobench')); streamer.cuttings(strips); if (params.has('perf')) console.warn('cuttings', strips.length, 'strips', strips.reduce((s, st) => s + st.pts.length / 9, 0) * 4 / 1000, 'km', Math.round(performance.now() - t0), 'ms'); }
 // the decks as the flyovers draw them, for what drives on them (world/roadlevel.js)
 const drawnDecks = new DrawnDecks(roads, (x, z) => streamer.ground(x, z));
 streamer.merges(mergeApproaches(roads)); // (no turn arrows on the expressway where it merges or forks)

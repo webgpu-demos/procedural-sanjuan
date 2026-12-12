@@ -8,7 +8,7 @@ import { clearLanes } from '../shared/roadway.js';
 import { solidsOf } from './collide.js';
 import { tileKey } from '../shared/geo.js';
 import { meshHeight, settlePads } from '../shared/terrain.js';
-import { cutField } from '../shared/cuttings.js';
+import { cutFields } from '../shared/cuttings.js';
 import { makeSurface, makeCover } from '../shared/decks.js';
 import { SIGN_LOD_DISTANCE } from './signs.js';
 import { WET } from './constants.js';
@@ -126,7 +126,7 @@ export class Streamer {
   // strips: the expressway's cuttings (src/shared/cuttings.js findCuttings): their floor is the ground inside them, here
   // and in the tiles; after the pads, before the first tile
   cuttings(strips) {
-    this.cut = strips.length ? cutField(strips, this.grid, this.manifest.tileSize) : null;
+    this.cut = strips.length ? cutFields(strips, this.grid, this.manifest.tileSize, 400) : null;
     this.grid.cuts = this.cut?.level ?? null;
     for (const w of this.workers) w.postMessage({ type: 'cuttings', strips, tileSize: this.manifest.tileSize });
   }
